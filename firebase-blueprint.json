@@ -36,7 +36,7 @@
         "department": { "type": "string", "minLength": 2, "maxLength": 100 },
         "teachingLevel": {
           "type": "string",
-          "enum": ["Primary", "Middle School", "High School", "Science", "Commerce", "Arts", "HR", "Clerk", "Peon"]
+          "enum": ["Primary", "Middle School", "High School", "Science", "Commerce", "Arts", "HR", "Clerk", "Peon", "Cooking Staff"]
         },
         "shortIntro": { "type": "string", "minLength": 1, "maxLength": 50000 },
         "qualifications": { "type": "string", "minLength": 2, "maxLength": 300 },

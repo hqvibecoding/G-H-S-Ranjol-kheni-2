@@ -101,7 +101,7 @@ service cloud.firestore {
       && isStr(data.fullName, 2, 100)
       && isStr(data.subject, 2, 100)
       && isStr(data.department, 2, 100)
-      && data.teachingLevel in ['Primary', 'Middle School', 'High School', 'Science', 'Commerce', 'Arts', 'HR', 'Clerk', 'Peon']
+      && data.teachingLevel in ['Primary', 'Middle School', 'High School', 'Science', 'Commerce', 'Arts', 'HR', 'Clerk', 'Peon', 'Cooking Staff']
       && isStr(data.shortIntro, 1, 50000)
       && isStr(data.qualifications, 2, 300)
       && isValidStringList(data.degreesAndCerts, 10)

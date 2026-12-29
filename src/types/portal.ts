@@ -7,9 +7,10 @@ export type TeachingLevel =
   | 'Arts'
   | 'HR'
   | 'Clerk'
-  | 'Peon';
+  | 'Peon'
+  | 'Cooking Staff';
 
-export type StaffRole = 'HR' | 'High School' | 'Clerk' | 'Peon';
+export type StaffRole = 'HR' | 'High School' | 'Clerk' | 'Peon' | 'Cooking Staff';
 
 export type SportLevel = 'District' | 'State' | 'National' | 'Inter-Collegiate';
 

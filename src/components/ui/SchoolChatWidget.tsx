@@ -40,15 +40,15 @@ export function SchoolChatWidget() {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const scrollToBottom = (instant = false) => {
+    messagesEndRef.current?.scrollIntoView({ behavior: instant ? 'auto' : 'smooth' });
   };
 
   useEffect(() => {
     if (isOpen) {
-      scrollToBottom();
+      scrollToBottom(loading);
     }
-  }, [isOpen, messages]);
+  }, [isOpen, messages, loading]);
 
   const handleSend = async (textToSend?: string) => {
     const query = (textToSend ?? input).trim().slice(0, 4000);
@@ -224,14 +224,14 @@ export function SchoolChatWidget() {
   return (
     <>
       {/* Floating Dark Theme Chat Trigger Button with Professional School Crest Logo */}
-      <div className="fixed bottom-6 right-6 z-50">
+      <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50">
         <motion.button
           type="button"
           onClick={() => setIsOpen((prev) => !prev)}
           whileHover={{ scale: 1.06 }}
           whileTap={{ scale: 0.94 }}
           aria-label={isOpen ? 'Close AI Assistant' : 'Open GHS Ranjolkheni AI Assistant'}
-          className="relative group flex items-center justify-center w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-slate-950 text-white shadow-[0_20px_45px_-12px_rgba(15,23,42,0.7)] border-2 border-blue-500/80 cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/50"
+          className="relative group flex items-center justify-center w-13 h-13 sm:w-16 sm:h-16 rounded-full bg-slate-950 text-white shadow-[0_20px_45px_-12px_rgba(15,23,42,0.7)] border-2 border-blue-500/80 cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/50"
         >
           <div className="relative flex items-center justify-center w-full h-full rounded-full bg-gradient-to-tr from-slate-900 via-slate-950 to-blue-950">
             <AnimatePresence mode="wait" initial={false}>
@@ -280,7 +280,7 @@ export function SchoolChatWidget() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.96 }}
             transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed bottom-24 right-4 sm:right-6 z-50 w-[92vw] sm:w-[420px] h-[560px] max-h-[82vh] bg-slate-950 text-slate-100 rounded-3xl shadow-2xl border border-slate-800 flex flex-col overflow-hidden"
+            className="fixed bottom-20 sm:bottom-24 right-3 left-3 sm:left-auto sm:right-6 z-50 w-auto sm:w-[420px] h-[72svh] sm:h-[560px] max-h-[82svh] bg-slate-950 text-slate-100 rounded-3xl shadow-2xl border border-slate-800 flex flex-col overflow-hidden"
           >
             {/* Professional Dark Header with School Crest Logo */}
             <div className="px-5 py-4 bg-gradient-to-r from-slate-900 via-slate-950 to-blue-950 text-white flex items-center justify-between shrink-0 border-b border-slate-800">
@@ -317,12 +317,12 @@ export function SchoolChatWidget() {
                   className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
-                    className={`max-w-[90%] text-xs sm:text-sm leading-relaxed ${
+                    className={`max-w-[92%] text-xs sm:text-sm leading-relaxed ${
                       m.role === 'user'
                         ? 'bg-blue-600 text-white px-4 py-3 rounded-2xl rounded-br-xs font-medium shadow-sm whitespace-pre-wrap'
                         : m.isError
-                          ? 'text-amber-300 py-1 font-normal'
-                          : 'text-slate-100 py-1 font-normal'
+                          ? 'bg-transparent text-amber-300 py-1 font-normal'
+                          : 'bg-transparent text-slate-100 py-1 font-normal'
                     }`}
                   >
                     {m.role === 'user' ? (

@@ -144,7 +144,7 @@ export function AdminFacultyOrderList({
           Uploaded Teachers &amp; Staff ({orderedMembers.length})
         </h3>
         <p className="text-xs text-slate-500">
-          All staff (HR, Teacher, Clerk, Peon) in one ranking — hold{' '}
+          All staff (HR, Teacher, Clerk, Peon, Cooking Staff) in one ranking — hold{' '}
           <GripVertical className="inline w-3.5 h-3.5 -mt-0.5 text-slate-600" aria-hidden="true" />{' '}
           to drag up/down.
         </p>
@@ -167,7 +167,7 @@ export function AdminFacultyOrderList({
                 rowRefs.current[f.id] = el;
               }}
               data-testid={`faculty-order-row-${f.id}`}
-              className={`glass-surface rounded-2xl p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3.5 border transition-all ${
+              className={`glass-surface rounded-2xl p-3 sm:p-4 flex flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3.5 border transition-all ${
                 isDragging
                   ? 'border-blue-600 bg-blue-50/90 shadow-lg ring-2 ring-blue-300/70 scale-[1.01] z-10'
                   : isDropTarget
@@ -220,7 +220,19 @@ export function AdminFacultyOrderList({
               {/* Details */}
               <div className="flex-1 min-w-0 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                  <span className="font-semibold text-blue-800">{roleLabel}</span>
+                  <span
+                    className={`font-semibold ${
+                      roleLabel === 'Cooking Staff'
+                        ? 'text-amber-700'
+                        : roleLabel === 'Clerk'
+                        ? 'text-indigo-700'
+                        : roleLabel === 'Peon'
+                        ? 'text-emerald-700'
+                        : 'text-blue-800'
+                    }`}
+                  >
+                    {roleLabel}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-tabular">
                     {f.experienceYears === 0
@@ -242,15 +254,15 @@ export function AdminFacultyOrderList({
               </div>
 
               {/* Quick Up/Down + Edit/Delete */}
-              <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 shrink-0">
-                {orderedMembers.length > 1 && (
+              <div className="w-full sm:w-auto flex flex-row items-center justify-between sm:justify-end gap-1.5 shrink-0 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-slate-200/70">
+                {orderedMembers.length > 1 ? (
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
                       aria-label={`Move ${f.fullName} up`}
                       disabled={!canMoveUp}
                       onClick={() => commitUpdates(moveFacultyStepWithinRole(faculty, f.id, 'up'))}
-                      className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-slate-700 flex items-center justify-center hover:bg-blue-50 hover:text-blue-800 hover:border-blue-300 disabled:opacity-30 cursor-pointer"
+                      className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg border border-slate-200 bg-white text-slate-700 flex items-center justify-center hover:bg-blue-50 hover:text-blue-800 hover:border-blue-300 disabled:opacity-30 cursor-pointer"
                     >
                       <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -259,28 +271,30 @@ export function AdminFacultyOrderList({
                       aria-label={`Move ${f.fullName} down`}
                       disabled={!canMoveDown}
                       onClick={() => commitUpdates(moveFacultyStepWithinRole(faculty, f.id, 'down'))}
-                      className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-slate-700 flex items-center justify-center hover:bg-blue-50 hover:text-blue-800 hover:border-blue-300 disabled:opacity-30 cursor-pointer"
+                      className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg border border-slate-200 bg-white text-slate-700 flex items-center justify-center hover:bg-blue-50 hover:text-blue-800 hover:border-blue-300 disabled:opacity-30 cursor-pointer"
                     >
                       <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
+                ) : (
+                  <div className="sm:hidden" />
                 )}
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => onEdit(f)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-blue-800 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 min-h-[36px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-blue-800 cursor-pointer"
                   >
                     <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Edit</span>
+                    <span>Edit</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onDelete(f)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 min-h-[36px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Delete</span>
+                    <span>Delete</span>
                   </button>
                 </div>
               </div>

@@ -267,7 +267,7 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
                                 <LazyImage
                                   src={imgUrl}
                                   alt={`${ev.title} print ${photoIdx + 1}`}
-                                  eager={photoIdx < 3}
+                                  imgWidth={520}
                                   fallbackType="event"
                                   fallbackName={ev.title}
                                   wrapperClassName="w-full h-full overflow-hidden rounded-[3px] bg-slate-100"

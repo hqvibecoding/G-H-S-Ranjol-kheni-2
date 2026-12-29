@@ -70,11 +70,14 @@ import {
   DEFAULT_EVENT_CATEGORIES,
   SPORT_OPTIONS,
   STAFF_ROLES,
+  TEACHER_SUBJECTS,
   TIMELINE_CATEGORIES,
   computeFacultyOrderUpdates,
   countSampleRecords,
   formatOrdinalPosition,
   formatPortalErrorMessage,
+  isPresetTeacherSubject,
+  isTeacherRole,
   isUrlReferencedInPortal,
   normalizeStaffRole,
   slugifyId,
@@ -551,6 +554,8 @@ export function AdminDashboard({
         ? 'Head / HR'
         : role === 'Clerk'
         ? 'Office Clerk'
+        : role === 'Cooking Staff'
+        ? 'Cooking Staff (Mid-Day Meal)'
         : 'Support Staff (Peon)';
     const defaultQualifications = facultyForm.qualifications.trim() || defaultRoleLabel;
     const degrees = facultyForm.degreesText
@@ -565,7 +570,11 @@ export function AdminDashboard({
       subject: facultyForm.subject.trim() || defaultRoleLabel,
       department:
         facultyForm.department.trim() ||
-        (role === 'High School' ? 'High School' : 'School Office'),
+        (role === 'High School'
+          ? 'High School'
+          : role === 'Cooking Staff'
+          ? 'Mid-Day Meal Kitchen'
+          : 'School Office'),
       teachingLevel: role,
       shortIntro: facultyForm.shortIntro.trim(),
       qualifications: defaultQualifications,
@@ -667,7 +676,7 @@ export function AdminDashboard({
         }
         const summary =
           issues.length > 0
-            ? `${issues.join(' · ')}. Update line 102 in Firebase Console Rules to: && isStr(data.shortIntro, 1, 50000)`
+            ? `${issues.join(' · ')}. Update line 105 in Firebase Console Rules to: && isStr(data.shortIntro, 1, 50000)`
             : `Live Firestore rules rejected this save (desc: ${descLen} chars, role: ${payload.teachingLevel}, certs: ${certPhotos.length}, order: ${payload.displayOrder}). Publish the latest firestore.rules in Firebase Console.`;
         console.warn('Faculty Firestore rule diagnostics:', {
           descLen,
@@ -1033,7 +1042,7 @@ export function AdminDashboard({
             GOVT High School Admin Studio
           </h1>
           <p className="text-xs text-slate-500">
-            Manage HR, faculty, clerk &amp; peon profiles, events, sports, result banner, videos, and history.
+            Manage HR, faculty, clerk, peon &amp; cooking staff profiles, events, sports, result banner, videos, and history.
           </p>
         </div>
 
@@ -1337,7 +1346,7 @@ export function AdminDashboard({
                 Step 2 · High School Teachers &amp; Staff
               </h2>
               <p className="text-sm text-slate-600 mt-1">
-                Strictly for GOVT High School. Select the role (HR, Teacher, Clerk, or Peon), upload photo &amp; optional certificates.
+                Strictly for GOVT High School. Select the role (HR, Teacher, Clerk, Peon, or Cooking Staff), upload photo &amp; optional certificates.
               </p>
             </div>
             <span className="inline-flex items-center px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold">
@@ -1442,11 +1451,11 @@ export function AdminDashboard({
                     3. Select Role (High School) *
                   </label>
                   <span className="text-[11px] font-medium text-slate-500">
-                    Display order: HR → High School Teacher → Clerk → Peon
+                    Display order: HR → Teacher → Clerk → Peon → Cooking Staff
                   </span>
                 </div>
                 <div
-                  className="grid grid-cols-2 sm:grid-cols-4 gap-2.5"
+                  className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
                   role="radiogroup"
                   aria-label="Select staff role"
                   data-testid="faculty-role-select"
@@ -1461,6 +1470,8 @@ export function AdminDashboard({
                         ? 'High School'
                         : role === 'Clerk'
                         ? 'Office Clerk'
+                        : role === 'Cooking Staff'
+                        ? 'Badge: Cooking'
                         : 'Shown Last';
                     const testId = `role-btn-${role.toLowerCase().replace(/\s+/g, '-')}`;
                     return (
@@ -1471,14 +1482,22 @@ export function AdminDashboard({
                         aria-checked={active}
                         data-testid={testId}
                         onClick={() =>
-                          setFacultyForm((p) => ({
-                            ...p,
-                            teachingLevel: role as TeachingLevel,
-                          }))
+                          setFacultyForm((p) => {
+                            const nextRole = role as TeachingLevel;
+                            const clearPresetSubject =
+                              !isTeacherRole(nextRole) && isPresetTeacherSubject(p.subject);
+                            return {
+                              ...p,
+                              teachingLevel: nextRole,
+                              subject: clearPresetSubject ? '' : p.subject,
+                            };
+                          })
                         }
-                        className={`rounded-2xl px-3.5 py-3 text-left border transition-all cursor-pointer ${
+                        className={`rounded-2xl px-3.5 py-3 min-h-[56px] text-left border transition-all cursor-pointer ${
                           active
-                            ? 'bg-blue-800 text-white border-blue-900 shadow-md ring-2 ring-blue-300/60'
+                            ? role === 'Cooking Staff'
+                              ? 'bg-amber-600 text-white border-amber-700 shadow-md ring-2 ring-amber-300/60'
+                              : 'bg-blue-800 text-white border-blue-900 shadow-md ring-2 ring-blue-300/60'
                             : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
                         }`}
                       >
@@ -1498,21 +1517,95 @@ export function AdminDashboard({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1.5">
-                    4. Subject / Teaching Subject *
-                  </label>
+              {isTeacherRole(facultyForm.teachingLevel) ? (
+                <div className="space-y-2.5" data-testid="teacher-subject-section">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="faculty-subject-input"
+                      className="block text-xs font-semibold text-slate-800"
+                    >
+                      4. Subject (Select Teacher Subject) *
+                    </label>
+                    <span className="text-[11px] font-medium text-slate-500">
+                      Choose from the 6 High School subjects
+                    </span>
+                  </div>
+                  <div
+                    className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+                    role="radiogroup"
+                    aria-label="Select teacher subject"
+                    data-testid="teacher-subject-presets"
+                  >
+                    {TEACHER_SUBJECTS.map((subj) => {
+                      const active =
+                        facultyForm.subject.trim().toLowerCase() === subj.toLowerCase();
+                      const subjTestId = `subject-btn-${subj.toLowerCase().replace(/\s+/g, '-')}`;
+                      return (
+                        <button
+                          key={subj}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          data-testid={subjTestId}
+                          onClick={() =>
+                            setFacultyForm((p) => ({
+                              ...p,
+                              subject: subj,
+                            }))
+                          }
+                          className={`rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm font-semibold border transition-all cursor-pointer text-left flex items-center justify-between gap-2 ${
+                            active
+                              ? 'bg-blue-800 text-white border-blue-900 shadow-sm ring-2 ring-blue-300/60'
+                              : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
+                          }`}
+                        >
+                          <span className="truncate">{subj}</span>
+                          {active && (
+                            <CheckCircle2 className="w-4 h-4 shrink-0 text-blue-100" aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <input
+                    id="faculty-subject-input"
                     type="text"
                     required
-                    placeholder="e.g., Mathematics, Kannada, Science"
+                    placeholder="Or type selected subject (e.g., Mathematics)"
                     value={facultyForm.subject}
                     onChange={(e) => setFacultyForm((p) => ({ ...p, subject: e.target.value }))}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="faculty-subject-input"
+                    className="block text-xs font-semibold text-slate-800 mb-1.5"
+                  >
+                    4. Role Detail *
+                  </label>
+                  <input
+                    id="faculty-subject-input"
+                    type="text"
+                    required
+                    placeholder={
+                      facultyForm.teachingLevel === 'Cooking Staff'
+                        ? 'e.g., Mid-Day Meal Cook, Kitchen Assistant'
+                        : facultyForm.teachingLevel === 'HR'
+                        ? 'e.g., Headmaster / HR'
+                        : facultyForm.teachingLevel === 'Clerk'
+                        ? 'e.g., Office Clerk, Administration'
+                        : 'e.g., Support Staff / Peon'
+                    }
+                    value={facultyForm.subject}
+                    onChange={(e) => setFacultyForm((p) => ({ ...p, subject: e.target.value }))}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              )}
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label
                     htmlFor="faculty-experience-select"
@@ -1560,7 +1653,7 @@ export function AdminDashboard({
                     htmlFor="faculty-position-select"
                     className="block text-xs font-semibold text-slate-800 mb-1.5"
                   >
-                    Display Number / Position *
+                    6. Display Number / Position *
                   </label>
                   {(() => {
                     const otherMembers = portalData.faculty.filter(
@@ -1608,7 +1701,7 @@ export function AdminDashboard({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-800 mb-1.5">
-                  5. Description *
+                  7. Description *
                 </label>
                 <textarea
                   rows={5}
@@ -1657,7 +1750,7 @@ export function AdminDashboard({
             </div>
 
             <AdminMultiImageField
-              label="6. Certificates / Achievement Photos (Optional)"
+              label="8. Certificates / Achievement Photos (Optional)"
               helperText="Upload 2–3 certificates or awards if available. Completely optional — you can save with 0 certificates."
               values={facultyForm.achievementPhotos}
               onChange={(urls) => setFacultyForm((p) => ({ ...p, achievementPhotos: urls }))}
@@ -1694,7 +1787,7 @@ export function AdminDashboard({
                     </span>
                   </span>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Skip this section if not needed, or add subject, qualifications, department, or notes.
+                    Skip this section if not needed, or add qualifications, department, or notes.
                   </p>
                 </div>
                 <ChevronDown
@@ -1704,18 +1797,6 @@ export function AdminDashboard({
               </summary>
               <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-slate-200/70 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Subject / Job Title
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g., Mathematics / Kannada"
-                      value={facultyForm.subject}
-                      onChange={(e) => setFacultyForm((p) => ({ ...p, subject: e.target.value }))}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                  </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Qualifications
@@ -1730,20 +1811,20 @@ export function AdminDashboard({
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Section / Department
-                  </label>
-                  <input
-                    type="text"
-                    value={facultyForm.department}
-                    onChange={(e) =>
-                      setFacultyForm((p) => ({ ...p, department: e.target.value }))
-                    }
-                    placeholder="Auto-filled as High School"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Section / Department
+                    </label>
+                    <input
+                      type="text"
+                      value={facultyForm.department}
+                      onChange={(e) =>
+                        setFacultyForm((p) => ({ ...p, department: e.target.value }))
+                      }
+                      placeholder="Auto-filled as High School"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">

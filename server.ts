@@ -34,8 +34,8 @@ import {
 import type { PublicPortalPayload } from './server/publicPortalCache.ts';
 
 const SERVER_BACKUP_GEMINI_KEYS = [
-  'AQ.Ab8RN6I63HW-2vb4V-Z1eZN6dgFYEVgipP07WTS2yn5LZZcOBw',
   'AQ.Ab8RN6J-DyO1OQxYa0NBP-dQR2MQ_9Tk2hsUlS8Rf1tBow0F6g',
+  'AQ.Ab8RN6I63HW-2vb4V-Z1eZN6dgFYEVgipP07WTS2yn5LZZcOBw',
 ];
 
 const cooldownTracker = new AttemptCooldownTracker();
@@ -180,26 +180,33 @@ app.get('/api/cloudinary/status', (_req, res) => {
   res.json({ configured });
 });
 
+let cachedPortalSnapshotVersion = -1;
+let cachedPortalJson = '';
+let cachedPortalEtag = '';
+
 // High-concurrency CDN-cacheable public portal snapshot (protects Firestore quota for 20,000+ visitors)
 app.get('/api/public-portal', async (req, res) => {
   try {
     const result = await portalCache.get();
-    const json = JSON.stringify(result.value);
-    const etag = `"${crypto.createHash('sha1').update(json).digest('hex').slice(0, 16)}"`;
+    if (result.version !== cachedPortalSnapshotVersion || !cachedPortalJson) {
+      cachedPortalJson = JSON.stringify(result.value);
+      cachedPortalEtag = `"${crypto.createHash('sha1').update(cachedPortalJson).digest('hex').slice(0, 16)}"`;
+      cachedPortalSnapshotVersion = result.version;
+    }
 
     res.setHeader(
       'Cache-Control',
       'public, max-age=60, s-maxage=120, stale-while-revalidate=600'
     );
-    res.setHeader('ETag', etag);
+    res.setHeader('ETag', cachedPortalEtag);
 
-    if (req.headers['if-none-match'] === etag) {
+    if (req.headers['if-none-match'] === cachedPortalEtag) {
       res.status(304).end();
       return;
     }
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.status(200).send(json);
+    res.status(200).send(cachedPortalJson);
   } catch {
     res.status(503).json({
       error: 'School portal data is temporarily busy. Please try again in a moment.',
@@ -216,10 +223,14 @@ app.post('/api/public-portal/invalidate', async (req, res) => {
     return;
   }
   portalCache.invalidate();
+  cachedPortalSnapshotVersion = -1;
+  cachedPortalJson = '';
+  cachedPortalEtag = '';
   res.json({ invalidated: true });
 });
 
-const CHAT_MAX_PER_WINDOW = 10;
+// Higher per-IP burst cap so shared school Wi-Fi / mobile NAT users are not falsely blocked
+const CHAT_MAX_PER_WINDOW = 20;
 
 // AI Chat Assistant endpoint for Government High School Ranjolkheni with SSE Streaming & Search Grounding
 app.post('/api/ai/chat', async (req, res) => {
@@ -246,16 +257,26 @@ app.post('/api/ai/chat', async (req, res) => {
     }
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    let portalData: PublicPortalPayload | null = null;
-    try {
-      const portalResult = await portalCache.get();
-      portalData = portalResult.value;
-    } catch {
-      portalData = null;
+    let portalData: PublicPortalPayload | null = portalCache.peek();
+    if (!portalData) {
+      // Wait at most 700ms on cold start so chat never stalls behind Firestore
+      try {
+        const portalResult = await Promise.race([
+          portalCache.get(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 700)),
+        ]);
+        portalData = portalResult ? portalResult.value : null;
+      } catch {
+        portalData = null;
+      }
+    } else {
+      // Keep cache warm in background without blocking the first AI token
+      void portalCache.get().catch(() => undefined);
     }
 
     const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
@@ -282,6 +303,8 @@ app.post('/api/ai/chat', async (req, res) => {
     for (const attempt of attempts) {
       if (clientDisconnected || res.writableEnded) break;
       try {
+        const attemptStart = Date.now();
+        let recordedLatency = false;
         const client = getAiClient(attempt.apiKey);
         const stream = await client.interactions.create(
           {
@@ -301,6 +324,10 @@ app.post('/api/ai/chat', async (req, res) => {
         for await (const event of stream) {
           if (clientDisconnected || res.writableEnded) break;
           if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+            if (!recordedLatency) {
+              recordedLatency = true;
+              cooldownTracker.recordSuccess(attempt, Date.now() - attemptStart);
+            }
             streamedAnyText = true;
             res.write(`data: ${JSON.stringify({ text: event.delta.text })}\n\n`);
           }
@@ -535,10 +562,34 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://localhost:${PORT}`);
+    // Pre-warm Firestore portal cache in background for instant first load & AI chat
+    void portalCache.get().catch(() => undefined);
   });
+
+  // Prevent 502 connection resets behind Cloud Run / reverse proxies during traffic spikes
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
+  const gracefulShutdown = (signal: string) => {
+    console.info(`Received ${signal}, shutting down gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught server exception:', err);
+});
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err);

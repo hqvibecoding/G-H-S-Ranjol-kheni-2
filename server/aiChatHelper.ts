@@ -153,25 +153,21 @@ export function formatPortalContextSummary(portalData: PublicPortalPayload | nul
     title: t.title,
   }));
 
-  return JSON.stringify(
-    {
-      schoolInfo: {
-        name: college.name,
-        tagline: college.tagline,
-        establishedYear: college.establishedYear,
-        about: typeof college.about === 'string' ? college.about.slice(0, 500) : undefined,
-        address: college.address,
-      },
-      facultyCount: faculty.length,
-      faculty,
-      academicResults,
-      events,
-      sports,
-      timeline,
+  return JSON.stringify({
+    school: {
+      name: college.name,
+      tagline: college.tagline,
+      est: college.establishedYear,
+      about: typeof college.about === 'string' ? college.about.slice(0, 320) : undefined,
+      address: college.address,
     },
-    null,
-    2
-  );
+    facultyCount: faculty.length,
+    faculty,
+    results: academicResults,
+    events,
+    sports,
+    timeline,
+  });
 }
 
 export function buildSchoolSystemInstruction(
@@ -192,7 +188,7 @@ export function buildSchoolSystemInstruction(
 Academic Year: 2026–2027.
 
 Language & Tone:
-- Automatically detect and reply in the user's language (Kannada, Hindi, English, Marathi, Telugu, or Urdu).
+- ALWAYS reply strictly in the EXACT same language as the user's latest message (English -> 100% English, Hindi -> Hindi, Kannada -> Kannada, Marathi -> Marathi, Telugu -> Telugu, Urdu -> Urdu). Never mix Kannada/Hindi into an English answer unless asked.
 - Use simple, respectful, welcoming, parent- and student-friendly language.
 - Avoid repeating the same information. Prioritize answering the actual question first.
 
@@ -298,6 +294,7 @@ export interface ModelAttempt {
 
 export class AttemptCooldownTracker {
   private readonly cooldowns = new Map<string, number>();
+  private readonly latencies = new Map<string, number>();
 
   private keyFor(attempt: ModelAttempt): string {
     return `${attempt.apiKey}:${attempt.model}:${attempt.withSearch ? '1' : '0'}`;
@@ -311,6 +308,17 @@ export class AttemptCooldownTracker {
       return false;
     }
     return true;
+  }
+
+  recordSuccess(attempt: ModelAttempt, latencyMs: number): void {
+    const k = this.keyFor(attempt);
+    const prev = this.latencies.get(k);
+    this.latencies.set(k, prev === undefined ? latencyMs : Math.round(prev * 0.6 + latencyMs * 0.4));
+    this.cooldowns.delete(k);
+  }
+
+  getLatency(attempt: ModelAttempt): number {
+    return this.latencies.get(this.keyFor(attempt)) ?? Number.MAX_SAFE_INTEGER;
   }
 
   markFailure(attempt: ModelAttempt, err: unknown, now = Date.now()): void {
@@ -338,13 +346,23 @@ export function buildModelAttempts(
     }
   }
 
-  for (const apiKey of candidateKeys) {
-    candidates.push({ apiKey, model: 'gemini-3.5-flash-lite', withSearch: false });
+  const nonSearchFlash: ModelAttempt[] = candidateKeys.map((apiKey) => ({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    withSearch: false,
+  }));
+  const nonSearchHelium: ModelAttempt[] = candidateKeys.map((apiKey) => ({
+    apiKey,
+    model: 'gemini-helium',
+    withSearch: false,
+  }));
+
+  if (cooldownTracker) {
+    nonSearchFlash.sort((a, b) => cooldownTracker.getLatency(a) - cooldownTracker.getLatency(b));
+    nonSearchHelium.sort((a, b) => cooldownTracker.getLatency(a) - cooldownTracker.getLatency(b));
   }
 
-  for (const apiKey of candidateKeys) {
-    candidates.push({ apiKey, model: 'gemini-helium', withSearch: false });
-  }
+  candidates.push(...nonSearchFlash, ...nonSearchHelium);
 
   if (!cooldownTracker) return candidates;
   const active = candidates.filter((c) => !cooldownTracker.isCoolingDown(c, now));

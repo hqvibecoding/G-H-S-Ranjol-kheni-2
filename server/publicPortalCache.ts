@@ -260,11 +260,13 @@ export function createPublicPortalCache<T>(options: PortalCacheOptions<T>) {
     }
   };
 
+  const peek = (): T | null => cachedValue;
+
   const invalidate = (): void => {
     cachedValue = null;
     cachedAt = 0;
     version += 1;
   };
 
-  return { get, invalidate };
+  return { get, peek, invalidate };
 }

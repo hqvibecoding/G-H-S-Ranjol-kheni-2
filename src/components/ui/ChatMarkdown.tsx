@@ -128,7 +128,7 @@ export function ChatMarkdown({
         <div key={`tbl-${i}`} className="my-2 overflow-x-auto rounded-xl border border-slate-800">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-900/90 border-b border-slate-800">
+              <tr className="bg-transparent border-b border-slate-700/80">
                 {headers.map((h, hIdx) => (
                   <th key={hIdx} className="px-3 py-2 font-semibold text-blue-300 whitespace-nowrap">
                     {renderInline(h)}
@@ -138,7 +138,7 @@ export function ChatMarkdown({
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {rows.map((row, rIdx) => (
-                <tr key={rIdx} className="bg-slate-950/60">
+                <tr key={rIdx} className="bg-transparent">
                   {row.map((cell, cIdx) => (
                     <td key={cIdx} className="px-3 py-1.5 text-slate-200">
                       {renderInline(cell)}

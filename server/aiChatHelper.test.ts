@@ -99,5 +99,11 @@ test('AttemptCooldownTracker skips cooling down key/model combinations and prior
   // After 5 min cooldown expires, k1 is eligible again
   const afterCooldown = buildModelAttempts(['k1', 'k2'], false, tracker, now + 5 * 60_000 + 1);
   assert.equal(afterCooldown[0].apiKey, 'k1');
+
+  // Faster recorded key is automatically prioritized first
+  tracker.recordSuccess({ apiKey: 'k1', model: 'gemini-3.5-flash-lite', withSearch: false }, 3500);
+  tracker.recordSuccess({ apiKey: 'k2', model: 'gemini-3.5-flash-lite', withSearch: false }, 650);
+  const fastestFirst = buildModelAttempts(['k1', 'k2'], false, tracker, now + 6 * 60_000);
+  assert.equal(fastestFirst[0].apiKey, 'k2');
 });
 

@@ -264,7 +264,7 @@ export function Footer({
             transition={{ duration: 0.2 }}
             onClick={scrollToTop}
             aria-label="Back to top"
-            className="fixed bottom-5 right-5 z-30 w-11 h-11 rounded-full glass-surface-strong text-slate-800 hover:text-blue-800 flex items-center justify-center shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-30 w-11 h-11 rounded-full glass-surface-strong text-slate-800 hover:text-blue-800 flex items-center justify-center shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
             <ArrowUp className="w-5 h-5" aria-hidden="true" />
           </motion.button>

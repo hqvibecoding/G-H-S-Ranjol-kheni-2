@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
@@ -58,8 +59,8 @@ const BOOTSTRAPPED_ADMIN_EMAILS = [
 ];
 
 const SERVER_BACKUP_GEMINI_KEYS = [
-  'AQ.Ab8RN6I63HW-2vb4V-Z1eZN6dgFYEVgipP07WTS2yn5LZZcOBw',
   'AQ.Ab8RN6J-DyO1OQxYa0NBP-dQR2MQ_9Tk2hsUlS8Rf1tBow0F6g',
+  'AQ.Ab8RN6I63HW-2vb4V-Z1eZN6dgFYEVgipP07WTS2yn5LZZcOBw',
 ];
 const cooldownTracker = new AttemptCooldownTracker();
 
@@ -77,6 +78,36 @@ const portalCache = createPublicPortalCache({
       firebaseConfig.firestoreDatabaseId
     ),
 });
+
+let cachedSnapshotVersion = -1;
+let cachedSnapshotJson = '';
+let cachedSnapshotEtag = '';
+
+const RATE_WINDOW_MS = 60_000;
+const CHAT_MAX_PER_WINDOW = 20;
+const MAX_RATE_KEYS = 2_500;
+const rateBuckets = new Map<string, number[]>();
+
+function isRateLimited(key: string, maxPerWindow: number): boolean {
+  const now = Date.now();
+  if (rateBuckets.size > MAX_RATE_KEYS) {
+    for (const [k, list] of rateBuckets.entries()) {
+      const kept = list.filter((ts) => now - ts < RATE_WINDOW_MS);
+      if (kept.length === 0) rateBuckets.delete(k);
+      else rateBuckets.set(k, kept);
+    }
+    if (rateBuckets.size > MAX_RATE_KEYS) rateBuckets.clear();
+  }
+  const prev = rateBuckets.get(key) ?? [];
+  const recent = prev.filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (recent.length >= maxPerWindow) {
+    rateBuckets.set(key, recent);
+    return true;
+  }
+  recent.push(now);
+  rateBuckets.set(key, recent);
+  return false;
+}
 
 function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -151,9 +182,20 @@ export default async function handler(req: Request): Promise<Response> {
   if (method === 'GET' && apiPath === '/api/public-portal') {
     try {
       const result = await portalCache.get();
-      return jsonResponse(result.value, 200, {
+      if (result.version !== cachedSnapshotVersion || !cachedSnapshotJson) {
+        cachedSnapshotJson = JSON.stringify(result.value);
+        cachedSnapshotEtag = `"${crypto.createHash('sha1').update(cachedSnapshotJson).digest('hex').slice(0, 16)}"`;
+        cachedSnapshotVersion = result.version;
+      }
+      const cacheHeaders = {
+        'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'public, max-age=60, s-maxage=120, stale-while-revalidate=600',
-      });
+        ETag: cachedSnapshotEtag,
+      };
+      if (req.headers.get('if-none-match') === cachedSnapshotEtag) {
+        return new Response(null, { status: 304, headers: cacheHeaders });
+      }
+      return new Response(cachedSnapshotJson, { status: 200, headers: cacheHeaders });
     } catch {
       return jsonResponse(
         { error: 'School portal data is temporarily busy. Please try again in a moment.' },
@@ -166,6 +208,9 @@ export default async function handler(req: Request): Promise<Response> {
     const authResult = await verifyAdminFromRequest(req);
     if ('errorResponse' in authResult) return authResult.errorResponse;
     portalCache.invalidate();
+    cachedSnapshotVersion = -1;
+    cachedSnapshotJson = '';
+    cachedSnapshotEtag = '';
     return jsonResponse({ invalidated: true });
   }
 
@@ -252,6 +297,16 @@ export default async function handler(req: Request): Promise<Response> {
   }
 
   if (method === 'POST' && apiPath === '/api/ai/chat') {
+    const clientIp =
+      req.headers.get('x-nf-client-connection-ip') ||
+      req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      'anonymous';
+    if (isRateLimited(`chat:${clientIp}`, CHAT_MAX_PER_WINDOW)) {
+      return jsonResponse(
+        { error: 'Too many messages sent in a short time. Please wait a minute and try again.' },
+        429
+      );
+    }
     const body = (await req.json().catch(() => ({}))) as { messages?: unknown };
     const messages = sanitizeMessages(body.messages);
     if (messages.length === 0) {
@@ -266,12 +321,19 @@ export default async function handler(req: Request): Promise<Response> {
         };
 
         try {
-          let portalData: PublicPortalPayload | null = null;
-          try {
-            const res = await portalCache.get();
-            portalData = res.value;
-          } catch {
-            portalData = null;
+          let portalData: PublicPortalPayload | null = portalCache.peek();
+          if (!portalData) {
+            try {
+              const res = await Promise.race([
+                portalCache.get(),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 700)),
+              ]);
+              portalData = res ? res.value : null;
+            } catch {
+              portalData = null;
+            }
+          } else {
+            void portalCache.get().catch(() => undefined);
           }
 
           const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
@@ -297,6 +359,8 @@ export default async function handler(req: Request): Promise<Response> {
           for (const attempt of attempts) {
             if (req.signal.aborted) break;
             try {
+              const attemptStart = Date.now();
+              let recordedLatency = false;
               const ai = new GoogleGenAI({
                 apiKey: attempt.apiKey,
                 httpOptions: {
@@ -322,6 +386,10 @@ export default async function handler(req: Request): Promise<Response> {
               for await (const event of stream) {
                 if (req.signal.aborted) break;
                 if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+                  if (!recordedLatency) {
+                    recordedLatency = true;
+                    cooldownTracker.recordSuccess(attempt, Date.now() - attemptStart);
+                  }
                   streamedAnyText = true;
                   sendEvent({ text: event.delta.text });
                 }
@@ -374,8 +442,9 @@ export default async function handler(req: Request): Promise<Response> {
       status: 200,
       headers: {
         'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-store',
+        'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
       },
     });
   }

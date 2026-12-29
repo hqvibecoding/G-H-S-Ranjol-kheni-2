@@ -470,13 +470,19 @@ test('getFeaturedResultBanner returns current banner, else latest year, or null'
   );
 });
 
-test('staff role helpers support HR, High School, Clerk, and Peon in strict order', async () => {
-  const { STAFF_ROLES, normalizeStaffRole, isSpecialStaffRole, sortFacultyByRoleOrder } =
-    await import('./portalLogic');
-  assert.deepEqual([...STAFF_ROLES], ['HR', 'High School', 'Clerk', 'Peon']);
+test('staff role helpers support HR, High School, Clerk, Peon, and Cooking Staff in strict order', async () => {
+  const {
+    STAFF_ROLES,
+    normalizeStaffRole,
+    isSpecialStaffRole,
+    getStaffRoleBadgeLabel,
+    sortFacultyByRoleOrder,
+  } = await import('./portalLogic');
+  assert.deepEqual([...STAFF_ROLES], ['HR', 'High School', 'Clerk', 'Peon', 'Cooking Staff']);
   assert.equal(normalizeStaffRole('HR'), 'HR');
   assert.equal(normalizeStaffRole('Clerk'), 'Clerk');
   assert.equal(normalizeStaffRole('Peon'), 'Peon');
+  assert.equal(normalizeStaffRole('Cooking Staff'), 'Cooking Staff');
   assert.equal(normalizeStaffRole('High School'), 'High School');
   assert.equal(normalizeStaffRole('Primary'), 'High School');
   assert.equal(normalizeStaffRole('Middle School'), 'High School');
@@ -485,7 +491,12 @@ test('staff role helpers support HR, High School, Clerk, and Peon in strict orde
   assert.equal(isSpecialStaffRole('HR'), true);
   assert.equal(isSpecialStaffRole('Clerk'), true);
   assert.equal(isSpecialStaffRole('Peon'), true);
+  assert.equal(isSpecialStaffRole('Cooking Staff'), true);
   assert.equal(isSpecialStaffRole('High School'), false);
+  assert.equal(getStaffRoleBadgeLabel('HR'), 'HR');
+  assert.equal(getStaffRoleBadgeLabel('Clerk'), 'Clerk');
+  assert.equal(getStaffRoleBadgeLabel('Peon'), 'Peon');
+  assert.equal(getStaffRoleBadgeLabel('Cooking Staff'), 'Cooking');
 
   const makeMember = (id: string, fullName: string, teachingLevel: any, displayOrder: number) => ({
     id,
@@ -502,6 +513,7 @@ test('staff role helpers support HR, High School, Clerk, and Peon in strict orde
   });
 
   const sorted = sortFacultyByRoleOrder([
+    makeMember('ck1', 'Lakshmi Cook', 'Cooking Staff', 5),
     makeMember('p1', 'Ramesh Peon', 'Peon', 4),
     makeMember('c1', 'Suresh Clerk', 'Clerk', 3),
     makeMember('t2', 'B Teacher', 'High School', 2),
@@ -510,7 +522,7 @@ test('staff role helpers support HR, High School, Clerk, and Peon in strict orde
   ]);
   assert.deepEqual(
     sorted.map((m) => m.id),
-    ['h1', 't1', 't2', 'c1', 'p1']
+    ['h1', 't1', 't2', 'c1', 'p1', 'ck1']
   );
 
   // Unified displayOrder places Clerk/Peon exactly where ranked; ties break by role hierarchy
@@ -733,6 +745,20 @@ test('faculty position assignment and drag/step reordering work across all staff
   ]);
   // Cannot move #1 above #1
   assert.deepEqual(moveFacultyStepWithinRole(sample, 'hr_1', 'up'), []);
+
+  // Inserting Cooking Staff passes validation cleanly
+  assert.equal(
+    validateFacultyInput({
+      fullName: 'Lakshmi Devi',
+      subject: 'Mid-Day Meal Cook',
+      department: 'Mid-Day Meal Kitchen',
+      teachingLevel: 'Cooking Staff',
+      shortIntro: 'Prepares nutritious mid-day meals for students every day.',
+      qualifications: 'Cooking Staff',
+      experienceYears: 8,
+    }),
+    null
+  );
 });
 
 test('isUrlReferencedInPortal detects URLs saved in any section before discarding unsaved uploads', async () => {
@@ -775,4 +801,21 @@ test('isUrlReferencedInPortal detects URLs saved in any section before discardin
   assert.equal(isUrlReferencedInPortal('   ', data), false);
 });
 
-
+test('teacher subject presets contain the 6 required school subjects and show strictly for teacher roles', async () => {
+  const { TEACHER_SUBJECTS, isTeacherRole, isPresetTeacherSubject } = await import('./portalLogic');
+  assert.deepEqual(
+    [...TEACHER_SUBJECTS],
+    ['Kannada', 'English', 'Hindi', 'Mathematics', 'Science', 'Social Science']
+  );
+  assert.equal(isTeacherRole('High School'), true);
+  assert.equal(isTeacherRole('Science'), true);
+  assert.equal(isTeacherRole(undefined), true);
+  assert.equal(isTeacherRole('HR'), false);
+  assert.equal(isTeacherRole('Clerk'), false);
+  assert.equal(isTeacherRole('Peon'), false);
+  assert.equal(isTeacherRole('Cooking Staff'), false);
+  assert.equal(isPresetTeacherSubject('Kannada'), true);
+  assert.equal(isPresetTeacherSubject('social science'), true);
+  assert.equal(isPresetTeacherSubject('Mid-Day Meal Cook'), false);
+  assert.equal(isPresetTeacherSubject(''), false);
+});

@@ -17,6 +17,7 @@ import {
   type StaffRoleOption,
   getFacultyAlignment,
   getPaginatedFaculty,
+  getStaffRoleBadgeLabel,
   isSpecialStaffRole,
   normalizeStaffRole,
   sortFacultyByRoleOrder,
@@ -111,10 +112,10 @@ function FacultyRow({
                 className="w-full h-full object-cover object-top"
               />
 
-              {/* Repeating Floating Pop-Up Badge on HR, Clerk & Peon Photos */}
+              {/* Repeating Floating Pop-Up Badge on HR, Clerk, Peon & Cooking Staff Photos */}
               {isSpecialStaffRole(member.teachingLevel) && (
                 <motion.span
-                  data-testid={`staff-role-badge-${member.teachingLevel.toLowerCase()}`}
+                  data-testid={`staff-role-badge-${member.teachingLevel.toLowerCase().replace(/\s+/g, '-')}`}
                   initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.85, y: 6 }}
                   animate={
                     prefersReducedMotion
@@ -143,10 +144,12 @@ function FacultyRow({
                       ? 'bg-blue-700 border-blue-200/90 text-white'
                       : member.teachingLevel === 'Clerk'
                       ? 'bg-indigo-700 border-indigo-200/90 text-white'
+                      : member.teachingLevel === 'Cooking Staff'
+                      ? 'bg-amber-600 border-amber-200/90 text-white'
                       : 'bg-emerald-700 border-emerald-200/90 text-white'
                   }`}
                 >
-                  {member.teachingLevel}
+                  {getStaffRoleBadgeLabel(member.teachingLevel)}
                 </motion.span>
               )}
             </div>
@@ -309,18 +312,18 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
         >
           <div className="max-w-2xl space-y-2.5 sm:space-y-3">
             <p className="text-[11px] sm:text-xs font-medium uppercase tracking-widest text-blue-800">
-              HR, Educators, Clerk &amp; Support Staff
+              HR, Educators, Office, Support &amp; Cooking Staff
             </p>
             <h2 className="font-display section-headline-single font-semibold text-slate-950">
               Faculty &amp; Staff
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              Meet the dedicated HR leadership, High School educators, office clerk, and campus support staff guiding GOVT High School every day.
+              Meet the dedicated HR leadership, High School educators, office clerk, campus support, and cooking staff guiding GOVT High School every day.
             </p>
           </div>
 
           <div
-            className="flex flex-nowrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 border border-slate-200/80 max-w-full w-fit overflow-x-auto hide-scrollbar"
+            className="flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 border border-slate-200/80 max-w-full w-full sm:w-fit"
             role="tablist"
             aria-label="Filter staff by role"
             data-testid="staff-role-filter"
@@ -334,7 +337,7 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => handleLevelChange(level)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  className={`px-3.5 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     isSelected
                       ? 'bg-white text-slate-950 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
