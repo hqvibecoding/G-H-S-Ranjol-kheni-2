@@ -1,14 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bot, GraduationCap, Loader2, Send, Sparkles, Square, X } from 'lucide-react';
+import { ExternalLink, Globe, GraduationCap, Send, Sparkles, Square, X } from 'lucide-react';
+import { ChatMarkdown } from './ChatMarkdown';
+
+interface CitationSource {
+  url: string;
+  title?: string;
+}
 
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   isStreaming?: boolean;
+  searchStatus?: string;
+  sources?: CitationSource[];
+  isError?: boolean;
 }
 
-const QUICK_PROMPTS = [
+const INITIAL_QUICK_PROMPTS = [
   'Total Students & Classes?',
   'Why choose GHS Ranjolkheni?',
   'Teacher List & Subjects?',
@@ -19,14 +28,6 @@ const QUICK_PROMPTS = [
 
 export function SchoolChatWidget() {
   const [isOpen, setIsOpen] = useState(false);
-  const INITIAL_QUICK_PROMPTS = [
-    'Total Students & Classes?',
-    'Why choose GHS Ranjolkheni?',
-    'Teacher List & Subjects?',
-    'SSLC Results & Highlights?',
-    'कक्षा और शिक्षक जानकारी?',
-    'ಯಾವ ತರಗತಿಗಳು ಇವೆ?',
-  ];
   const [quickPrompts, setQuickPrompts] = useState<string[]>(INITIAL_QUICK_PROMPTS);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -50,7 +51,7 @@ export function SchoolChatWidget() {
   }, [isOpen, messages]);
 
   const handleSend = async (textToSend?: string) => {
-    const query = (textToSend ?? input).trim();
+    const query = (textToSend ?? input).trim().slice(0, 4000);
     if (!query || loading) return;
 
     if (textToSend) {
@@ -58,27 +59,26 @@ export function SchoolChatWidget() {
     }
 
     const userMsg: ChatMessage = { role: 'user', content: query };
-    const nextMessages = [...messages.map(m => ({ role: m.role, content: m.content })), userMsg];
-    setMessages(nextMessages);
+    const historyPayload = [...messages.map((m) => ({ role: m.role, content: m.content })), { role: 'user' as const, content: query }];
+    setMessages((prev) => [...prev, userMsg, { role: 'assistant', content: '', isStreaming: true }]);
     if (!textToSend) setInput('');
     setLoading(true);
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
-
-    const assistantIndex = nextMessages.length;
-    setMessages((prev) => [...prev, { role: 'assistant', content: '', isStreaming: true }]);
+    const assistantIndex = messages.length + 1;
 
     try {
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: nextMessages }),
+        body: JSON.stringify({ messages: historyPayload }),
         signal: controller.signal,
       });
 
       if (!res.ok) {
-        throw new Error('Failed to connect to AI assistant.');
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || 'Failed to connect to AI assistant.');
       }
 
       const reader = res.body?.getReader();
@@ -86,40 +86,88 @@ export function SchoolChatWidget() {
 
       const decoder = new TextDecoder();
       let buffer = '';
+      let streamCompletedCleanly = false;
 
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n\n');
-        buffer = lines.pop() ?? '';
+        const events = buffer.split('\n\n');
+        buffer = events.pop() ?? '';
 
-        for (const line of lines) {
-          const trimmed = line.trim();
+        for (const evt of events) {
+          const trimmed = evt.trim();
           if (!trimmed.startsWith('data:')) continue;
           const payload = trimmed.slice(5).trim();
-          if (payload === '[DONE]') break;
+          if (payload === '[DONE]') {
+            streamCompletedCleanly = true;
+            break;
+          }
 
+          let parsed: {
+            text?: string;
+            searching?: boolean;
+            status?: string;
+            sources?: CitationSource[];
+            error?: string;
+          } | null = null;
           try {
-            const parsed = JSON.parse(payload) as { text?: string; sources?: Array<{ url: string; title?: string }>; error?: string };
-            if (parsed.error) {
-              throw new Error(parsed.error);
-            }
-            if (parsed.text) {
-              setMessages((prev) => {
-                const updated = [...prev];
-                if (updated[assistantIndex]) {
-                  updated[assistantIndex] = {
-                    ...updated[assistantIndex],
-                    content: updated[assistantIndex].content + parsed.text,
-                  };
-                }
-                return updated;
-              });
-            }
+            parsed = JSON.parse(payload);
           } catch {
-            // ignore partial JSON parse errors
+            continue;
+          }
+
+          if (!parsed) continue;
+
+          if (parsed.error) {
+            throw new Error(parsed.error);
+          }
+
+          if (parsed.searching && parsed.status) {
+            setMessages((prev) => {
+              const updated = [...prev];
+              if (updated[assistantIndex]) {
+                updated[assistantIndex] = {
+                  ...updated[assistantIndex],
+                  searchStatus: parsed.status,
+                };
+              }
+              return updated;
+            });
+          }
+
+          if (parsed.text) {
+            setMessages((prev) => {
+              const updated = [...prev];
+              if (updated[assistantIndex]) {
+                updated[assistantIndex] = {
+                  ...updated[assistantIndex],
+                  searchStatus: undefined,
+                  content: updated[assistantIndex].content + parsed.text,
+                };
+              }
+              return updated;
+            });
+          }
+
+          if (Array.isArray(parsed.sources) && parsed.sources.length > 0) {
+            setMessages((prev) => {
+              const updated = [...prev];
+              if (updated[assistantIndex]) {
+                const seen = new Set<string>();
+                const deduped = (parsed.sources ?? []).filter((s) => {
+                  if (!s?.url || seen.has(s.url)) return false;
+                  seen.add(s.url);
+                  return true;
+                });
+                updated[assistantIndex] = {
+                  ...updated[assistantIndex],
+                  sources: deduped,
+                };
+              }
+              return updated;
+            });
           }
         }
       }
@@ -128,8 +176,16 @@ export function SchoolChatWidget() {
       setMessages((prev) => {
         const updated = [...prev];
         if (updated[assistantIndex]) {
+          const hasText = Boolean(updated[assistantIndex].content.trim());
           updated[assistantIndex] = {
             ...updated[assistantIndex],
+            searchStatus: undefined,
+            content: hasText
+              ? updated[assistantIndex].content
+              : streamCompletedCleanly
+                ? 'Sorry, no response was generated. Please try asking again.'
+                : '⚠️ Response was interrupted before completion. Please try again.',
+            isError: !hasText || !streamCompletedCleanly,
             isStreaming: false,
           };
         }
@@ -138,14 +194,20 @@ export function SchoolChatWidget() {
     } catch (err) {
       setLoading(false);
       const isAbort = err instanceof Error && err.name === 'AbortError';
+      const errMessage = err instanceof Error ? err.message : 'Connection error. Please try again.';
       setMessages((prev) => {
         const updated = [...prev];
         if (updated[assistantIndex]) {
+          const existing = updated[assistantIndex].content;
           updated[assistantIndex] = {
             ...updated[assistantIndex],
-            content: isAbort 
-              ? (updated[assistantIndex].content || 'Generation stopped.') 
-              : (updated[assistantIndex].content || '⚠️ Connection error. Please try again.'),
+            searchStatus: undefined,
+            content: isAbort
+              ? existing || 'Generation stopped.'
+              : existing
+                ? `${existing}\n\n⚠️ ${errMessage}`
+                : `⚠️ ${errMessage}`,
+            isError: !isAbort,
             isStreaming: false,
           };
         }
@@ -255,15 +317,44 @@ export function SchoolChatWidget() {
                   className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
-                    className={`max-w-[90%] text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
+                    className={`max-w-[90%] text-xs sm:text-sm leading-relaxed ${
                       m.role === 'user'
-                        ? 'bg-blue-600 text-white px-4 py-3 rounded-2xl rounded-br-xs font-medium shadow-sm'
-                        : 'text-slate-100 py-1 font-normal'
+                        ? 'bg-blue-600 text-white px-4 py-3 rounded-2xl rounded-br-xs font-medium shadow-sm whitespace-pre-wrap'
+                        : m.isError
+                          ? 'text-amber-300 py-1 font-normal'
+                          : 'text-slate-100 py-1 font-normal'
                     }`}
                   >
-                    {m.content}
-                    {m.isStreaming && (
-                      <span className="inline-block w-2 h-2 rounded-full bg-blue-400 animate-pulse ml-1.5 align-middle shadow-[0_0_8px_rgba(96,165,250,0.8)]" />
+                    {m.role === 'user' ? (
+                      m.content
+                    ) : (
+                      <>
+                        {m.searchStatus && !m.content && (
+                          <div className="inline-flex items-center gap-2 text-xs text-blue-300 mb-1">
+                            <Globe className="w-3.5 h-3.5 animate-pulse" />
+                            <span>{m.searchStatus}</span>
+                          </div>
+                        )}
+                        <ChatMarkdown content={m.content} isStreaming={m.isStreaming} />
+                        {Array.isArray(m.sources) && m.sources.length > 0 && (
+                          <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex flex-wrap gap-1.5">
+                            {m.sources.slice(0, 4).map((src, sIdx) => (
+                              <a
+                                key={sIdx}
+                                href={src.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-[10px] text-blue-300 hover:text-blue-200 hover:border-blue-500/50 transition-colors"
+                              >
+                                <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate max-w-[160px]">
+                                  {src.title || (() => { try { return new URL(src.url).hostname; } catch { return src.url; } })()}
+                                </span>
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -304,6 +395,7 @@ export function SchoolChatWidget() {
                 type="text"
                 placeholder="Ask in English, हिंदी, ಕನ್ನಡ, తెలుగు..."
                 value={input}
+                maxLength={4000}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={loading}
                 className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-800 bg-slate-950 text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"

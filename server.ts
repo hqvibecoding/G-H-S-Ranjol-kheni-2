@@ -19,17 +19,41 @@ import {
   fetchPublicPortalFromFirestoreRest,
 } from './server/publicPortalCache.ts';
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY || 'AQ.Ab8RN6I63HW-2vb4V-Z1eZN6dgFYEVgipP07WTS2yn5LZZcOBw',
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+import {
+  AttemptCooldownTracker,
+  buildModelAttempts,
+  buildSchoolSystemInstruction,
+  buildVerifiedSchoolFallback,
+  classifyQueryBudget,
+  collectCandidateGeminiKeys,
+  formatPortalContextSummary,
+  isQuotaOrRateLimitError,
+  sanitizeMessages,
+  shouldUseWebSearch,
+} from './server/aiChatHelper.ts';
+import type { PublicPortalPayload } from './server/publicPortalCache.ts';
 
-// Store backend custom search keys securely on server side
-const BACKEND_SEARCH_KEYS = [
-  'AIzaSyC9xvbnYASEfANe-YNgtBZaY4bVOGVaP4w',
-  'AIzaSyASEVZ77CpKTE3ignjiROYVeLPx0YV0oSU'
+const SERVER_BACKUP_GEMINI_KEYS = [
+  'AQ.Ab8RN6I63HW-2vb4V-Z1eZN6dgFYEVgipP07WTS2yn5LZZcOBw',
+  'AQ.Ab8RN6J-DyO1OQxYa0NBP-dQR2MQ_9Tk2hsUlS8Rf1tBow0F6g',
 ];
 
+const cooldownTracker = new AttemptCooldownTracker();
+const aiClientsByKey = new Map<string, GoogleGenAI>();
+function getAiClient(apiKey: string): GoogleGenAI {
+  let client = aiClientsByKey.get(apiKey);
+  if (!client) {
+    client = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        timeout: 8000,
+      },
+    });
+    aiClientsByKey.set(apiKey, client);
+  }
+  return client;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
@@ -195,26 +219,29 @@ app.post('/api/public-portal/invalidate', async (req, res) => {
   res.json({ invalidated: true });
 });
 
-function getSmartSchoolFallback(query: string): string {
-  const q = query.toLowerCase();
-  if (q.includes('student') || q.includes('count') || q.includes('strength') || q.includes('कितने छात्र') || q.includes('विद्याಾರ್ಥಿ')) {
-    return 'Government High School Ranjolkheni has a total of 110 students enrolled for the 2026–2027 academic year (57 boys and 53 girls). Class 8 has 43 students, Class 9 has 30 students, and Class 10 has 37 students. \n\nWould you like to know the category breakdown?';
-  }
-  if (q.includes('teacher') || q.includes('staff') || q.includes('faculty') || q.includes('शिक्षक') || q.includes('ಶಿಕ್ಷಕರು')) {
-    return 'Our school is served by a team of dedicated and experienced teachers and administrative staff guiding students across Kannada medium classes (8th, 9th, and 10th). \n\nWould you like to view the faculty directory?';
-  }
-  if (q.includes('why') || q.includes('choose') || q.includes('special') || q.includes('विशेष')) {
-    return 'Government High School Ranjolkheni offers exceptional public education in Bidar District, Karnataka, with dedicated teachers, 100% SSLC board support, strong moral values, sports, and cultural activities. \n\nWould you like information on admissions?';
-  }
-  return 'Namaste! Welcome to Government High School Ranjolkheni (Bidar District, Karnataka). We provide quality secondary education for classes 8th, 9th, and 10th with 110 enrolled students and dedicated teachers. \n\nHow can I assist you with admissions, classes, or school records today? 😊';
-}
+const CHAT_MAX_PER_WINDOW = 10;
 
 // AI Chat Assistant endpoint for Government High School Ranjolkheni with SSE Streaming & Search Grounding
 app.post('/api/ai/chat', async (req, res) => {
+  let clientDisconnected = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientDisconnected = true;
+    }
+  });
+
   try {
-    const { messages } = req.body;
-    if (!Array.isArray(messages) || messages.length === 0) {
-      res.status(400).json({ error: 'Expected a messages array.' });
+    const clientIp = req.ip || 'anonymous';
+    if (isRateLimited(`chat:${clientIp}`, CHAT_MAX_PER_WINDOW)) {
+      res.status(429).json({
+        error: 'Too many messages sent in a short time. Please wait a minute and try again.',
+      });
+      return;
+    }
+
+    const messages = sanitizeMessages(req.body?.messages);
+    if (messages.length === 0) {
+      res.status(400).json({ error: 'Please enter a valid message.' });
       return;
     }
 
@@ -223,102 +250,105 @@ app.post('/api/ai/chat', async (req, res) => {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
-    let portalSummary = '';
+    let portalData: PublicPortalPayload | null = null;
     try {
       const portalResult = await portalCache.get();
-      portalSummary = JSON.stringify(portalResult.value, null, 2);
+      portalData = portalResult.value;
     } catch {
-      portalSummary = 'Live portal records temporarily unavailable.';
+      portalData = null;
     }
 
-    const systemInstruction = `You are the official AI information assistant for Government High School Ranjolkheni, located in Bidar District, Karnataka, India.
-Your purpose is to provide accurate, professional, and helpful information about the school, its academic structure, student enrollment, teachers, events, and administrative details. You support multiple languages: Kannada, Hindi, English, Marathi, Telugu, and Urdu. Respond in the language the user asks in or English by default.
-
-Intelligent Answer Length Control:
-- Simple question: 1–3 sentences.
-- Short question: Short, direct answer.
-- Normal question: Clear explanation.
-- Detailed question: Structured, detailed answer.
-- Long question: Comprehensive answer with sections.
-- Yes/No question: Direct answer with brief context if necessary.
-- Respect requests such as "explain in detail", "short answer", and "in simple words". Do not repeat information. Prioritize answering the actual question first.
-
-Natural Conversation Flow:
-- Communicate naturally. At the end of a response, ask one relevant follow-up question when it genuinely helps. Do not force a question at the end of every response. If fully answered, end naturally.
-
-School Knowledge Base & Student Statistics:
-- School Name: Government High School Ranjolkheni (Bidar District, Karnataka, India)
-- Academic Year: 2026–2027
-- Classes: 8th (43 students), 9th (30 students), 10th (37 students)
-- Total Students: 110 (Boys: 57, Girls: 53)
-- Category Breakdown: SC: 47, ST: 16, CAT-1: 4, 2A: 7, 2B: 8, 3A: 3, 3B: 25
-- Why Choose GHS Ranjolkheni?: Exceptional education quality, experienced and dedicated teachers, 100% SSLC board results support, strong moral values, sports and cultural achievements, affordable and accessible public secondary education.
-
-Live Portal Data Records (JSON):
-${portalSummary}
-
-Guidelines:
-1. Base answers on the school knowledge base and live portal records, or use live web search for external current educational updates.
-2. Protect individual student and staff privacy (no PII or Aadhaar).
-3. Format output cleanly with markdown formatting where appropriate.`;
+    const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const useWebSearch = shouldUseWebSearch(lastUserMessage);
+    const budgetTier = classifyQueryBudget(lastUserMessage);
+    const portalSummary = formatPortalContextSummary(portalData);
+    const systemInstruction = buildSchoolSystemInstruction(portalSummary, budgetTier, useWebSearch);
 
     const conversationText = messages
-      .map((m: { role: string; content: string }) => `${m.role === 'user' ? 'Visitor' : 'Assistant'}: ${m.content}`)
+      .map((m) => `${m.role === 'user' ? 'Visitor' : 'Assistant'}: ${m.content}`)
       .join('\n');
 
-    let stream;
-    try {
-      stream = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: `${conversationText}\nAssistant:`,
-        system_instruction: systemInstruction,
-        tools: [{ type: 'google_search' }],
-        generation_config: { thinking_level: 'minimal' },
-        stream: true,
-        store: false,
-      });
-    } catch (modelErr) {
-      console.warn('AI Model fallback triggered:', modelErr);
-      const lastUserMsg = messages[messages.length - 1]?.content ?? '';
-      const fallbackText = getSmartSchoolFallback(lastUserMsg);
-      const words = fallbackText.split(' ');
-      for (const w of words) {
-        if (res.writableEnded) break;
-        res.write(`data: ${JSON.stringify({ text: w + ' ' })}\n\n`);
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      if (!res.writableEnded) {
-        res.write(`data: [DONE]\n\n`);
-        res.end();
-      }
-      return;
+    if (useWebSearch && !res.writableEnded && !clientDisconnected) {
+      res.write(`data: ${JSON.stringify({ searching: true, status: 'Searching official education & web sources...' })}\n\n`);
     }
 
+    const candidateKeys = collectCandidateGeminiKeys(process.env, SERVER_BACKUP_GEMINI_KEYS);
+    const attempts = buildModelAttempts(candidateKeys, useWebSearch, cooldownTracker);
+
+    let streamedAnyText = false;
+    let sawQuotaError = false;
     const sources: Array<{ url: string; title?: string }> = [];
 
-    for await (const event of stream) {
-      if (res.writableEnded) break;
-      if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
-        res.write(`data: ${JSON.stringify({ text: event.delta.text })}\n\n`);
-      }
-      if (event.event_type === 'interaction.completed' && event.interaction?.steps) {
-        for (const step of event.interaction.steps) {
-          if (step.type === 'model_output') {
-            for (const block of step.content ?? []) {
-              if (block.type === 'text') {
-                for (const ann of block.annotations ?? []) {
-                  if (ann.type === 'url_citation' && ann.url) {
-                    sources.push({ url: ann.url, title: ann.title });
+    for (const attempt of attempts) {
+      if (clientDisconnected || res.writableEnded) break;
+      try {
+        const client = getAiClient(attempt.apiKey);
+        const stream = await client.interactions.create(
+          {
+            model: attempt.model,
+            input: `${conversationText}\nAssistant:`,
+            system_instruction: systemInstruction,
+            ...(attempt.withSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
+            generation_config: {
+              thinking_level: attempt.model === 'gemini-helium' ? 'minimal' : undefined,
+            },
+            stream: true,
+            store: false,
+          },
+          { retries: { strategy: 'none' } } as unknown as Record<string, unknown>
+        );
+
+        for await (const event of stream) {
+          if (clientDisconnected || res.writableEnded) break;
+          if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+            streamedAnyText = true;
+            res.write(`data: ${JSON.stringify({ text: event.delta.text })}\n\n`);
+          }
+          if (event.event_type === 'interaction.completed' && event.interaction?.steps) {
+            for (const step of event.interaction.steps) {
+              if (step.type === 'model_output') {
+                for (const block of step.content ?? []) {
+                  if (block.type === 'text') {
+                    for (const ann of block.annotations ?? []) {
+                      if (ann.type === 'url_citation' && ann.url) {
+                        sources.push({ url: ann.url, title: ann.title });
+                      }
+                    }
                   }
                 }
               }
             }
           }
         }
+
+        if (streamedAnyText || clientDisconnected) {
+          break;
+        }
+      } catch (attemptErr) {
+        cooldownTracker.markFailure(attempt, attemptErr);
+        if (isQuotaOrRateLimitError(attemptErr)) {
+          sawQuotaError = true;
+        }
+        const msg = attemptErr instanceof Error ? attemptErr.message : String(attemptErr ?? '');
+        console.warn(`AI attempt failed (${attempt.model}, search=${attempt.withSearch}):`, msg);
+
+        // If chunks were already streamed to client and stream broke mid-way, abort cleanly with error
+        if (streamedAnyText) {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ error: 'Response stream was interrupted. Please try again.' })}\n\n`);
+            res.end();
+          }
+          return;
+        }
       }
     }
 
-    if (sources.length > 0 && !res.writableEnded) {
+    if (!streamedAnyText && !clientDisconnected && !res.writableEnded) {
+      const fallbackReply = buildVerifiedSchoolFallback(lastUserMessage, portalData, sawQuotaError);
+      res.write(`data: ${JSON.stringify({ text: fallbackReply })}\n\n`);
+    }
+
+    if (sources.length > 0 && !res.writableEnded && !clientDisconnected) {
       res.write(`data: ${JSON.stringify({ sources })}\n\n`);
     }
 
@@ -330,7 +360,9 @@ Guidelines:
     const errMessage = err instanceof Error ? err.message : String(err ?? '');
     console.error('AI Chat Stream Error:', errMessage);
     if (!res.writableEnded) {
-      res.write(`data: ${JSON.stringify({ error: 'AI assistant is temporarily busy. Please try again in a moment.' })}\n\n`);
+      res.write(
+        `data: ${JSON.stringify({ error: 'AI assistant is temporarily busy. Please try again in a moment.' })}\n\n`
+      );
       res.end();
     }
   }
